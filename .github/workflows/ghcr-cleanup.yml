@@ -12,7 +12,7 @@ jobs:
       - uses: snok/container-retention-policy@v3.1.0
         with:
           account: user
-          image-names: "utils-app-backend-summarizer utils-app-backend-junk-call-proxy"
+          image-names: "iot__host"
           token: ${{ secrets.GITHUB_TOKEN }}
           cut-off: 6M
           keep-n-most-recent: 5
