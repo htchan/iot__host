@@ -113,10 +113,7 @@ fn run_loop(
             match reader.read_line(&mut buffer) {
                 Ok(0) => { /* no data in this window */ }
                 Ok(_) => {
-                    let line = buffer.trim();
-                    if !line.is_empty() {
-                        let _ = incoming_tx.send(SerialEvent::Line(line.to_string()));
-                    }
+                    handle_incoming_line(&buffer, &incoming_tx);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
                 Err(e) => {
@@ -132,6 +129,18 @@ fn run_loop(
         warn!("serial port lost; retrying in 1s");
         std::thread::sleep(Duration::from_secs(1));
     }
+}
+
+fn handle_incoming_line(line: &str, incoming_tx: &mpsc::UnboundedSender<SerialEvent>) {
+    let line = line.trim();
+    if line.is_empty() {
+        return;
+    }
+    if line.starts_with(">>>") {
+        info!("Hub log: {}", line);
+        return;
+    }
+    let _ = incoming_tx.send(SerialEvent::Line(line.to_string()));
 }
 
 fn write_line(port: &mut dyn SerialPort, line: &str) -> Result<(), String> {
@@ -155,4 +164,33 @@ fn rate_limited_error(last: &mut Instant, msg: &str) {
 /// List available serial ports (used at startup for diagnostics).
 pub fn list_ports() -> Result<Vec<SerialPortInfo>, String> {
     serialport::available_ports().map_err(|e| format!("failed to list serial ports: {}", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_handle_incoming_line_skips_hub_logs() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+
+        handle_incoming_line(">>> hub booted\n", &tx);
+        handle_incoming_line("  >>> debug message  \r\n", &tx);
+        handle_incoming_line("   \n", &tx);
+
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn test_handle_incoming_line_forwards_normal_lines() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+
+        handle_incoming_line("[AA:BB:CC:DD:EE:FF]\"act/ste:on\"\n", &tx);
+
+        match rx.try_recv().expect("expected SerialEvent::Line") {
+            SerialEvent::Line(line) => assert_eq!(line, "[AA:BB:CC:DD:EE:FF]\"act/ste:on\""),
+            other => panic!("unexpected event: {:?}", other),
+        }
+        assert!(rx.try_recv().is_err());
+    }
 }
